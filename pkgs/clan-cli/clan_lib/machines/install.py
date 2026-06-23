@@ -184,9 +184,6 @@ def run_machine_install(opts: InstallOptions, target_host: Remote) -> None:
         if opts.no_reboot:
             cmd.append("--no-reboot")
 
-        if opts.phases:
-            cmd += ["--phases", str(opts.phases)]
-
         if opts.update_hardware_config is not HardwareConfig.NONE:
             cmd.extend(
                 [
@@ -231,27 +228,25 @@ def run_machine_install(opts: InstallOptions, target_host: Remote) -> None:
             "reboot": Step.REBOOTING,
         }
 
-        def run_phase(phase: str) -> None:
-            notification = install_steps.get(phase, Step.NIXOS_ANYWHERE)
-            notify_install_step(notification)
-            # breakpoint()
-            run(
-                [*cmd, "--phases", phase],
-                RunOpts(
-                    log=Log.BOTH,
-                    prefix=machine.name,
-                    needs_user_terminal=True,
-                    env=environ,
-                ),
-            )
-
         if opts.phases:
             phases = [phase.strip() for phase in opts.phases.split(",")]
-            for phase in phases:
-                run_phase(phase)
         else:
-            for phase in ["kexec", "disko", "install", "reboot"]:
-                run_phase(phase)
+            phases = ["kexec", "disko", "install", "reboot"]
+
+        if opts.no_reboot and opts.phases is None:
+            phases = [phase for phase in phases if phase != "reboot"]
+
+        notification = install_steps.get(phases[0], Step.NIXOS_ANYWHERE)
+        notify_install_step(notification)
+        run(
+            [*cmd, "--phases", ",".join(phases)],
+            RunOpts(
+                log=Log.BOTH,
+                prefix=machine.name,
+                needs_user_terminal=True,
+                env=environ,
+            ),
+        )
 
     if opts.update_hardware_config is not HardwareConfig.NONE:
         hw_file = opts.update_hardware_config.config_path(machine)

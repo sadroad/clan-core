@@ -21,6 +21,14 @@ def _find_extra_files_arg(cmd: list[Any]) -> Path | None:
     return None
 
 
+def _find_arg_value(cmd: list[Any], name: str) -> Any | None:
+    """Extract an argument value from a nixos-anywhere command."""
+    for i, arg in enumerate(cmd):
+        if arg == name and i + 1 < len(cmd):
+            return cmd[i + 1]
+    return None
+
+
 @pytest.mark.broken_on_darwin
 @pytest.mark.with_core
 @pytest.mark.parametrize(
@@ -78,6 +86,49 @@ def test_sops_install_secret_path(
         )
 
     assert verification_result == "ok", verification_result or "--extra-files not found"
+
+
+@pytest.mark.broken_on_darwin
+@pytest.mark.with_core
+@pytest.mark.parametrize(
+    ("opts", "expected_phases"),
+    [
+        pytest.param({}, "kexec,disko,install,reboot", id="default"),
+        pytest.param({"phases": "disko,install"}, "disko,install", id="custom"),
+        pytest.param(
+            {"no_reboot": True},
+            "kexec,disko,install",
+            id="deprecated-no-reboot",
+        ),
+    ],
+)
+def test_install_invokes_nixos_anywhere_once_with_effective_phases(
+    monkeypatch: pytest.MonkeyPatch,
+    flake_with_sops: ClanFlake,
+    opts: dict[str, Any],
+    expected_phases: str,
+) -> None:
+    flake_with_sops.machines["test_machine"] = create_test_machine_config()
+    flake_with_sops.refresh()
+    monkeypatch.chdir(flake_with_sops.path)
+
+    machine = Machine(name="test_machine", flake=Flake(str(flake_with_sops.path)))
+    calls: list[list[Any]] = []
+
+    def mock_run(cmd: list[Any], *_args: object, **_kwargs: object) -> MagicMock:
+        calls.append(cmd)
+        result = MagicMock()
+        result.returncode = 0
+        return result
+
+    with patch("clan_lib.machines.install.run", side_effect=mock_run):
+        run_machine_install(
+            InstallOptions(machine=machine, **opts),
+            Remote(address="root@test.example.com"),
+        )
+
+    assert len(calls) == 1
+    assert _find_arg_value(calls[0], "--phases") == expected_phases
 
 
 @pytest.mark.broken_on_darwin
